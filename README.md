@@ -2,7 +2,7 @@
 
 An evidence-grounded job discovery and recommendation agent combining hybrid retrieval, resume personalization, persistent preferences and bounded LLM reasoning.
 
-[Live application](https://boardforge-api-779231143197.us-central1.run.app/) · [Architecture](docs/architecture.md) · [Evaluation](docs/results.md) · [Deployment](deploy/gcp/README.md)
+[Watch product demo](https://youtu.be/o2zf-nHmxbM) · [Live application](https://boardforge-api-779231143197.us-central1.run.app/) · [Architecture](docs/architecture.md) · [Evaluation](docs/results.md) · [Deployment](deploy/gcp/README.md)
 
 **Status:** Deployed invitation-only beta. Reviewer access is shared privately.
 
@@ -18,6 +18,19 @@ Semantic similarity alone cannot establish whether a candidate is eligible for a
 - Latest recorded full clean-environment regression: 333 passed, 4 skipped.
 
 The offline holdout contains 100 real postings and 36 intents (3,600 AI-audited relevance judgments, not human-verified labels). These metrics are not real-user satisfaction or guaranteed production performance.
+
+## Initial beta usage
+
+Observed production activity on November 28–29, 2026 (UTC):
+
+| Metric | Count |
+|---|---:|
+| Active external beta accounts | 5 |
+| Completed searches | 9 |
+| Completed resume-processing operations | 4 |
+| Application-link clicks | 6 |
+
+Counts are aggregated from production usage telemetry for designated external beta accounts, excluding internal and reviewer accounts. All nine recorded search attempts and four resume-processing attempts completed. Application-link clicks do not represent submitted applications; this small initial sample does not establish retention or user satisfaction.
 
 ## Features
 
