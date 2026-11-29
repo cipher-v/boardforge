@@ -6,6 +6,10 @@ An evidence-grounded job discovery and recommendation agent combining hybrid ret
 
 **Status:** Deployed invitation-only beta. Reviewer access is shared privately.
 
+![BoardForge product preview](docs/assets/boardforge-preview.png)
+
+*Product preview. Reported metrics are from a controlled offline evaluation using AI-audited relevance judgments.*
+
 ## Why BoardForge?
 
 Semantic similarity alone cannot establish whether a candidate is eligible for a job. BoardForge separates deterministic eligibility checks, temporal job state and user preferences from probabilistic relevance judgments. It returns evidence and flags uncertain matches rather than treating every result as a recommendation.
