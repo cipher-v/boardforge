@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from boardforge.models import Job, Match, MatchEvidence, Preferences
 from boardforge.preferences import (
+    ENTRY_LEVEL_CUE_RE,
     EXPERIENCE_CAP_RE,
     extract_experience_floor,
     is_entry_level_target,
@@ -31,6 +32,7 @@ GENERIC_QUERY_TERMS = {
     "below", "up",
     "years", "year", "yrs", "experience", "senior", "staff", "principal",
     "relevant", "suitable", "related", "matching", "applicable", "appropriate",
+    "available", "based",
 }
 OCCUPATION_TERMS = {
     "engineer", "engineering", "developer", "architect", "manager", "specialist",
@@ -125,11 +127,11 @@ def occupational_query_text(query: str) -> str:
     """Remove orchestration clauses, search framing, negated exclusions, and eligibility phrases."""
     cleaned = strip_orchestration_instructions(query).casefold()
     cleaned = EXPERIENCE_CAP_RE.sub(" ", cleaned)
+    cleaned = ENTRY_LEVEL_CUE_RE.sub(" ", cleaned)
     cleaned = _NEGATED_CLAUSE_RE.sub(" ", cleaned)
     for pattern in (
         r"\b(?:(?:also\s+)?(?:include|including|consider|accept|welcome)|or)\s+"
         r"(?:any\s+)?(?:relevant\s+|suitable\s+|related\s+|paid\s+)?(?:internships?|intern\s+(?:roles?|positions?|openings?|opportunities))\b",
-        r"\b(?:entry[- ]level|early[- ]career|freshers?|new grads?|recent graduates?)\b",
         r"\b(?:(?:i\s+have|i've\s+got)\s+)?(?:for\s+candidates?\s+(?:with|without)\s+)?"
         r"(?:no|zero|without)\s+(?:prior\s+|formal\s+)?(?:employment\s+|work\s+|professional\s+|industry\s+)?experience\b",
         r"\b(?:suitable for|matching|based on)\s+my\s+(?:profile|resume|cv|background)\b",
@@ -144,6 +146,23 @@ def occupational_query_text(query: str) -> str:
     return " ".join(cleaned.split())
 
 
+def strip_query_geography(text: str, preferences: Preferences) -> str:
+    aliases = {
+        "usa": ("united states of america", "united states", "u.s.a.", "u.s.", "us"),
+        "bengaluru": ("bangalore",),
+        "gurugram": ("gurgaon",),
+    }
+    terms = set()
+    for value in [*preferences.countries, *preferences.locations]:
+        term = value.casefold().strip()
+        if term:
+            terms.add(term)
+            terms.update(aliases.get(term, ()))
+    for term in sorted(terms, key=lambda term: (-len(term), term)):
+        text = re.sub(rf"(?<!\w){re.escape(term)}(?!\w)", " ", text, flags=re.I)
+    return text
+
+
 def parse_query_intent(preferences: Preferences, query: str) -> QueryIntent:
     low = query.casefold().replace("-", " ")
     leadership = bool(LEADERSHIP_TITLE_RE.search(low)) and not ACCOUNT_MANAGER_RE.search(low)
@@ -151,12 +170,7 @@ def parse_query_intent(preferences: Preferences, query: str) -> QueryIntent:
         re.search(r"\b(?:engineer|developer|scientist|specialist)\b", low)
     ) and not leadership
 
-    cleaned = occupational_query_text(query).replace("-", " ")
-    for term in [*preferences.countries, *preferences.locations]:
-        if term:
-            cleaned = re.sub(
-                rf"(?<!\w){re.escape(term.casefold())}(?!\w)", " ", cleaned
-            )
+    cleaned = strip_query_geography(occupational_query_text(query), preferences).replace("-", " ")
     cleaned = re.sub(
         r"\b\d+(?:\.\d+)?\s*(?:lpa|lakhs?|lakh|years?|yrs?)\b", " ", cleaned
     )
@@ -325,7 +339,9 @@ def enforce_recommendation_confidence(
         uncertain_reasons.append("seniority title conflicts with entry-level target")
         severe_conflict = True
 
-    min_floor = extract_experience_floor(query)
+    min_floor = preferences.min_job_experience_years
+    if min_floor is None:
+        min_floor = extract_experience_floor(query)
     if min_floor is not None:
         if match.job.min_experience_years is None:
             uncertain_reasons.append(

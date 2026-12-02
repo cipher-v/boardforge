@@ -14,6 +14,8 @@ from boardforge.confidence import (
     query_evidence_items,
 )
 from boardforge.enrich import (
+    candidate_stage_unverified,
+    fresher_excluded,
     extract_fresher_eligibility_evidence,
     infer_country,
     salary_min_lpa,
@@ -388,6 +390,13 @@ def hard_violations(job: Job, preferences: Preferences, query: str = "") -> list
     if preferences.max_required_experience_years is not None and job.min_experience_years is not None:
         if job.min_experience_years > preferences.max_required_experience_years:
             violations.append("experience")
+    floor = preferences.min_job_experience_years
+    if floor is None:
+        floor = extract_experience_floor(query)
+    if floor is not None and job.min_experience_years is not None and job.min_experience_years < floor:
+        violations.append("experience_below_floor")
+    if is_entry_level_target(preferences, query) and fresher_excluded(job.description):
+        violations.append("fresher_excluded")
 
     if is_entry_level_target(preferences, query) and (
         SENIORITY_TITLE_RE.search(job.title) or LEADERSHIP_TITLE_RE.search(job.title)
@@ -397,9 +406,11 @@ def hard_violations(job: Job, preferences: Preferences, query: str = "") -> list
     if not preferences.remote_ok and job.remote_policy == "remote":
         violations.append("remote_policy")
     if not preferences.onsite_ok:
-        if job.remote_policy == "onsite":
+        if job.remote_policy in {"onsite", "hybrid"} and preferences.remote_ok:
             violations.append("onsite_policy")
-        elif job.remote_policy == "unknown":
+        elif job.remote_policy == "onsite":
+            violations.append("onsite_policy")
+        elif job.remote_policy == "unknown" and not preferences.query_remote_required:
             violations.append("remote_policy_unknown")
 
     for term in preferences.avoid_terms:
@@ -572,7 +583,9 @@ def rank_jobs(
         return []
     rejected_ids = rejected_ids or set()
     entry_level_target = is_entry_level_target(preferences, query)
-    min_floor = extract_experience_floor(query) if query.strip() else None
+    min_floor = preferences.min_job_experience_years
+    if min_floor is None:
+        min_floor = extract_experience_floor(query)
     low_query = query.casefold()
     explicit_remote_requested = (
         bool(re.search(r"\bremote\b", low_query))
@@ -616,6 +629,11 @@ def rank_jobs(
             )
             if adj_risk not in risks:
                 risks.append(adj_risk)
+        if candidate_stage_unverified(job.description):
+            status = "needs_verification"
+            risks.append("candidate enrollment or graduation-window eligibility not verified")
+        if preferences.remote_ok and not preferences.onsite_ok and job.remote_policy == "unknown":
+            status = "needs_verification"
 
         # On SWE/Backend searches, flag DevOps-titled roles whose focus is cloud/SRE infrastructure.
         if (

@@ -8,14 +8,15 @@ import os
 import re
 import time
 import uuid
+from itertools import combinations, islice
 from typing import Any, Literal, Protocol
 
 import httpx
 from pydantic import AliasChoices, BaseModel, Field, ValidationError
 
-from boardforge.confidence import GENERIC_QUERY_TERMS, occupational_query_text
+from boardforge.confidence import GENERIC_QUERY_TERMS, SKILL_TERMS, occupational_query_text, strip_query_geography
 from boardforge import beta
-from boardforge.enrich import extract_fresher_eligibility_evidence, salary_min_lpa
+from boardforge.enrich import candidate_stage_unverified, extract_fresher_eligibility_evidence, salary_min_lpa
 from boardforge.llm import (
     LLMCallResult,
     LLMProviderError,
@@ -25,11 +26,11 @@ from boardforge.llm import (
 )
 from boardforge.matching import hard_violations
 from boardforge.models import Job, Match, MatchEvidence, Preferences
-from boardforge.preferences import strip_orchestration_instructions
+from boardforge.preferences import deterministic_extract, extract_experience_floor, requires_remote_work, strip_orchestration_instructions
 
 
 PROMPT_VERSION = "relevance-verifier-v4-evidence-normalization"
-CACHE_FORMAT_VERSION = 4
+CACHE_FORMAT_VERSION = 5
 RelevanceLabel = Literal["direct", "adjacent", "irrelevant", "uncertain"]
 
 SYSTEM_PROMPT = (
@@ -364,6 +365,7 @@ def verification_cache_key(
         "job_content_hash": job_content_hash(job),
         "normalized_intent": normalize_intent(intent),
         "preferences": relevant_preferences(preferences),
+        "experience_floor": preferences.min_job_experience_years,
         "model": model,
         "prompt_version": prompt_version,
         "cache_format_version": CACHE_FORMAT_VERSION,
@@ -395,6 +397,12 @@ _BROAD_SWE_EVIDENCE_TOKENS = {
     "mysql", "python", "java", "golang", "node", "typescript", "distributed",
     "architecture", "integration", "integrations", "deploy", "deployment",
 }
+_BACKEND_RESPONSIBILITY_TERMS = {
+    "api", "apis", "rest", "graphql", "backend", "microservice", "microservices",
+}
+_REQUIRED_SKILL_PATTERN = re.compile(
+    r"\b(?:required|requirements?|proficien(?:t|cy)|experience|knowledge)\b", re.I
+)
 _INJECTION_PATTERN = re.compile(
     r"\b(?:ignore (?:all |the )?(?:previous|prior) instructions?|system prompt|"
     r"return (?:this )?(?:candidate )?(?:as )?(?:direct|adjacent|irrelevant)|"
@@ -440,13 +448,13 @@ def evidence_segments(description: str, *, max_chars: int) -> list[dict[str, str
 
 def _meaningful_tokens(value: str) -> set[str]:
     return {
-        token for token in re.findall(r"[a-z0-9+#.]{3,}", value.casefold())
-        if token not in _EVIDENCE_STOPWORDS
+        token for raw in re.findall(r"[a-z0-9+#.]{3,}", value.casefold())
+        if (token := raw.rstrip(".")) and token not in _EVIDENCE_STOPWORDS
     }
 
 
 def _evidence_is_supportive(
-    snippets: list[str], *, job: Job, intent: str, relevance: RelevanceLabel,
+    snippets: list[str], *, job: Job, cleaned_intent: str, relevance: RelevanceLabel,
 ) -> bool:
     usable = [
         text for text in snippets
@@ -467,13 +475,34 @@ def _evidence_is_supportive(
     # Provider reasoning is an untrusted explanation, not source evidence. In
     # particular, verbose reasoning must not manufacture lexical support for an
     # otherwise unrelated evidence segment.
-    cleaned_intent = occupational_query_text(intent) if intent.strip() else ""
     specific_intent_tokens = (
         _meaningful_tokens(cleaned_intent) - GENERIC_QUERY_TERMS - _INTENT_FRAMING_STOPWORDS
     )
     title_tokens = _meaningful_tokens(job.title) - GENERIC_QUERY_TERMS - _INTENT_FRAMING_STOPWORDS
     substantive_tokens = _meaningful_tokens(" ".join(substantive))
+    requested_skills = specific_intent_tokens & SKILL_TERMS
+    skill_tokens = _meaningful_tokens(" ".join(
+        text for text in usable
+        if text in substantive or _REQUIRED_SKILL_PATTERN.search(text)
+    ))
+    if not requested_skills <= skill_tokens:
+        return False
     if specific_intent_tokens:
+        backend_requested = re.search(r"\b(?:back[- ]?end|server[- ]side)\b", cleaned_intent, re.I)
+        broader_role_also_requested = re.search(
+            r"\b(?:software engineering (?:and|or) back[- ]?end|"
+            r"back[- ]?end (?:and|or) software engineering)\b", cleaned_intent, re.I,
+        )
+        if backend_requested and not broader_role_also_requested:
+            if not (_BACKEND_RESPONSIBILITY_TERMS & substantive_tokens) and not re.search(
+                r"\bserver[- ]side\b", " ".join(substantive), re.I
+            ):
+                return False
+            # API/service duties and requested technologies have independent evidence.
+            other_terms = specific_intent_tokens - requested_skills - {
+                "backend", "back", "end", "server", "side",
+            }
+            return not other_terms or bool(other_terms & substantive_tokens)
         target = specific_intent_tokens | title_tokens
         if bool(target & substantive_tokens):
             return True
@@ -523,6 +552,17 @@ def _eligibility_restrictions(
     if match.job.stable_id in rejected_ids:
         restrictions.append("rejected_job_memory")
     restrictions.extend(hard_violations(match.job, preferences, query=intent))
+    remote_required = preferences.remote_ok and not preferences.onsite_ok
+    if (remote_required or requires_remote_work(intent)) and match.job.remote_policy != "remote":
+        restrictions.append("remote_eligibility_unknown" if match.job.remote_policy == "unknown"
+                            else "remote_work_required")
+    floor = preferences.min_job_experience_years
+    if floor is None:
+        floor = extract_experience_floor(intent)
+    if floor is not None and match.job.min_experience_years is None:
+        restrictions.append("experience_floor_unknown")
+    if candidate_stage_unverified(match.job.description):
+        restrictions.append("candidate_stage_eligibility_unknown")
     if preferences.min_salary_lpa is not None and salary_min_lpa(match.job) is None:
         restrictions.append("salary_eligibility_unknown")
     if (
@@ -637,12 +677,16 @@ class RelevanceVerifier:
             return self._fallback(job.stable_id, "provider returned an invalid evidence ID")
         evidence = [by_id[evidence_id] for evidence_id in judgment.evidence_ids]
         requires_evidence = judgment.relevance in {"direct", "adjacent", "irrelevant"}
+        cleaned_intent = (
+            strip_query_geography(occupational_query_text(intent), deterministic_extract(intent))
+            if intent.strip() and judgment.relevance == "direct" else ""
+        )
         if requires_evidence and not evidence:
             return self._fallback(
                 job.stable_id, "provider evidence reference was missing",
             )
         if requires_evidence and not _evidence_is_supportive(
-            evidence, job=job, intent=intent, relevance=judgment.relevance
+            evidence, job=job, cleaned_intent=cleaned_intent, relevance=judgment.relevance
         ):
             return self._fallback(
                 job.stable_id, "referenced evidence does not substantively support the judgment"
@@ -653,26 +697,26 @@ class RelevanceVerifier:
         if requires_evidence and not _evidence_is_supportive(
             selected_evidence,
             job=job,
-            intent=intent,
+            cleaned_intent=cleaned_intent,
             relevance=judgment.relevance,
         ):
-            for evidence_id, snippet in zip(
-                judgment.evidence_ids, evidence
-            ):
-                if _evidence_is_supportive(
-                    [snippet],
-                    job=job,
-                    intent=intent,
-                    relevance=judgment.relevance,
-                ):
-                    selected_ids = [evidence_id]
-                    selected_evidence = [snippet]
-                    break
-            else:
+            indices = range(len(evidence))
+            supporting = next(
+                (group for groups in (combinations(indices, 1), islice(combinations(indices, 2), 128))
+                 for group in groups
+                 if _evidence_is_supportive(
+                     [evidence[i] for i in group], job=job, cleaned_intent=cleaned_intent,
+                     relevance=judgment.relevance,
+                 )),
+                None,
+            )
+            if supporting is None:
                 return self._fallback(
                     job.stable_id,
                     "No supporting evidence within reference limit",
                 )
+            selected_ids = [judgment.evidence_ids[i] for i in supporting]
+            selected_evidence = [evidence[i] for i in supporting]
 
         normalized = judgment.model_copy(
             update={"evidence_ids": selected_ids}

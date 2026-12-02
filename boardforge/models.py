@@ -67,6 +67,9 @@ class Preferences(BaseModel):
     onsite_ok: bool = True
     min_salary_lpa: float | None = None
     max_required_experience_years: float | None = None
+    # Search-only constraint. Saved preferences keep their existing wire format.
+    min_job_experience_years: float | None = Field(default=None, exclude=True)
+    query_remote_required: bool = Field(default=False, exclude=True)
     paid_only: bool = False
     avoid_terms: list[str] = Field(default_factory=list)
     prefer_terms: list[str] = Field(default_factory=list)

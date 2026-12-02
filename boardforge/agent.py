@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import time
-from boardforge.models import FeedbackRequest
+from boardforge.models import FeedbackRequest, Preferences
 from boardforge import beta
 from boardforge.database import StoreProtocol
 from boardforge.planning import plan_tools
@@ -16,6 +16,20 @@ from boardforge.semantic import EmbeddingClient, retrieve_and_rank_jobs
 class AgentResult:
     message: str
     data: dict
+
+
+def _search_filters(saved: Preferences, effective: Preferences, *, temporary: bool = True) -> dict:
+    fields = (
+        "countries", "locations", "roles", "remote_ok", "onsite_ok",
+        "max_required_experience_years", "min_salary_lpa", "paid_only", "avoid_terms",
+    )
+    return {
+        **{field: getattr(effective, field) for field in fields},
+        "min_job_experience_years": effective.min_job_experience_years,
+        "temporary_overrides": [
+            field for field in fields if temporary and getattr(saved, field) != getattr(effective, field)
+        ],
+    }
 
 
 class JobAgent:
@@ -65,7 +79,7 @@ class JobAgent:
         saved = self.store.load_preferences(profile_id)
         prefs = effective_search_preferences(saved, query) if query else saved
         if original_query is not None:
-            prefs = preserve_search_constraints(saved, original_query, prefs)
+            prefs = preserve_search_constraints(saved, original_query, prefs, refined_query=query)
         candidate_profile = self.store.load_candidate_profile(profile_id)
         if candidate_profile:
             prefs = apply_candidate_context(prefs, candidate_profile)
@@ -139,6 +153,7 @@ class JobAgent:
                 "matches":[m.model_dump(mode="json") for m in matches],
                 "profile_used": candidate_profile is not None,
                 "retrieval": retrieval,
+                "search_filters": _search_filters(saved, prefs),
             },
         )
 
@@ -199,6 +214,7 @@ class JobAgent:
                 "profile_used": True,
                 "mode": "resume_recommendations",
                 "retrieval": retrieval,
+                "search_filters": _search_filters(saved, prefs, temporary=False),
             },
         )
 

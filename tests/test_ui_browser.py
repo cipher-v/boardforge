@@ -56,7 +56,9 @@ window.fetch=(path,options={})=>{
   if(path==='/agent'){
     window.__agentCalls++;
     if(window.__agentCalls===2)return response(500,{detail:'mock agent unavailable'},20);
-    return response(200,{message:'One grounded recommendation.',agent:{stopped_reason:'sufficient_results'},trace:[{tool:'search_indexed_jobs',ok:true,arguments:{query:'backend'}}],matches:[
+    return response(200,{message:'One grounded recommendation.',agent:{stopped_reason:'sufficient_results'},
+      search_filters:{countries:['India'],max_required_experience_years:null,min_job_experience_years:8,temporary_overrides:['max_required_experience_years']},
+      trace:[{},null,{tool:'--'},{tool:'search_indexed_jobs',ok:true,arguments:{query:'backend'}},{tool:'discover_job_sources',ok:false,error:'tool_timeout'}],matches:[
       {job:{stable_id:'test:jobs:1',title:'Backend <script> Engineer',company:'Example',location:'India',apply_url:'https://jobs.example/apply'},score:.91,status:'recommended',reasons:['FastAPI match'],risks:[],evidence:[{detail:'Build production FastAPI services.'}]},
       {job:{stable_id:'test:jobs:2',title:'Unsafe Link',company:'Example',location:'India',apply_url:'javascript:alert(1)'},score:.4,status:'needs_verification',reasons:[],risks:['Eligibility unknown'],evidence:[]}
     ]},60);
@@ -105,6 +107,10 @@ HARNESS = r"""
     assert(![...document.querySelectorAll('.job')][1].querySelector('a'),'unsafe application link rendered');
     assert(document.querySelector('.source-evidence').textContent.includes('FastAPI'),'evidence not rendered');
     assert(document.getElementById('activitySteps').textContent.includes('Searched the indexed jobs'),'agent trace not rendered');
+    assert(document.querySelectorAll('#activitySteps li').length===3,'blank trace entry rendered');
+    assert(document.getElementById('activitySteps').textContent.includes('not completed: tool timeout'),'tool failure hidden');
+    const filters=document.getElementById('searchFilters');
+    assert(!filters.hidden&&filters.textContent.includes('minimum 8 years')&&filters.textContent.includes('For this search only'),'effective filter override missing');
 
     const saved=document.querySelector('.feedback[data-v="save"]');saved.click();
     assert([...saved.closest('.job').querySelectorAll('.feedback')].every(x=>x.disabled),'concurrent feedback controls not locked');

@@ -356,16 +356,27 @@ class PostgresStore:
                 f"({alias}.payload->>'min_experience_years')::double precision <= %s)"
             )
             params.append(preferences.max_required_experience_years)
+        if preferences.min_job_experience_years is not None:
+            clauses.append(
+                f"(({alias}.payload->>'min_experience_years') IS NULL OR "
+                f"({alias}.payload->>'min_experience_years')::double precision >= %s)"
+            )
+            params.append(preferences.min_job_experience_years)
 
         if not preferences.remote_ok:
             clauses.append(
                 f"COALESCE({alias}.payload->>'remote_policy','unknown') <> 'remote'"
             )
 
-        if not preferences.onsite_ok:
+        if preferences.remote_ok and not preferences.onsite_ok:
+            policies = "('remote','unknown')" if preferences.query_remote_required else "('remote')"
             clauses.append(
                 f"COALESCE({alias}.payload->>'remote_policy','unknown') "
-                f"NOT IN ('onsite','unknown')"
+                f"IN {policies}"
+            )
+        elif not preferences.onsite_ok:
+            clauses.append(
+                f"COALESCE({alias}.payload->>'remote_policy','unknown') NOT IN ('onsite','unknown')"
             )
 
         if preferences.paid_only:

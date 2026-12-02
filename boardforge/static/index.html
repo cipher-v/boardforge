@@ -234,6 +234,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible,
 
   </div><details class="activity" id="agentActivity" hidden><summary>Search activity</summary><ul id="activitySteps"></ul></details>
   <div class="resultline" id="searchStatus" role="status" aria-live="polite">Upload a resume for recommendations, or search above.</div>
+  <p id="searchFilters" class="resultline" aria-live="polite" hidden></p>
   <div class="discovery-bar" id="discoveryBar" hidden>
     <div class="discovery-copy">
       <span class="tag" id="discoveryStateBadge" hidden></span>
@@ -323,6 +324,7 @@ function resetWorkspace(message='Upload a resume for recommendations, or search 
   renderPreferences(null);
   $('profileFile').textContent='';$('profileCard').classList.remove('show');
   $('agentActivity').hidden=true;$('activitySteps').replaceChildren();
+  renderSearchFilters(null);
   $('searchStatus').textContent=message;
   $('results').innerHTML='<div class="empty"><div><strong>No recommendations yet.</strong>Upload your resume or search for a role.</div></div>';
 }
@@ -380,10 +382,43 @@ function renderPreferences(prefs){
 function renderActivity(d){
   const trace=Array.isArray(d.trace)?d.trace:[];
   const labels={search_indexed_jobs:'Searched the indexed jobs',search_jobs:'Searched the indexed jobs',discover_job_sources:'Requested source discovery',synchronize_trusted_source:'Synchronized a trusted source',update_preferences:'Updated preferences',record_job_feedback:'Recorded feedback',record_feedback:'Recorded feedback'};
-  const items=trace.map(t=>'<li>'+esc(labels[t.tool]||t.tool||'Tool operation')+(t.ok===false?' — not completed':'')+(t.arguments?.query?' · '+esc(t.arguments.query):'')+'</li>');
-  if(d.agent?.stopped_reason)items.push('<li>Stopped: '+esc(d.agent.stopped_reason.replaceAll('_',' '))+'</li>');
-  $('activitySteps').innerHTML=items.join('');
+  const clean=value=>typeof value==='string'&&/[a-z0-9]/i.test(value)?value.trim().replaceAll('_',' '):'';
+  const items=[];
+  for(const step of trace){
+    const tool=clean(step?.tool);
+    if(!tool)continue;
+    const error=/^[a-z][a-z0-9_]{0,79}$/i.test(step.error||'')?clean(step.error):'';
+    const outcome=step.ok===false?' (not completed'+(error?': '+error:'')+')':'';
+    const query=clean(step.arguments?.query);
+    items.push((Object.hasOwn(labels,step.tool)?labels[step.tool]:tool)+outcome+(query?' · '+query:''));
+  }
+  const stopped=clean(d.agent?.stopped_reason);
+  if(stopped)items.push('Stopped: '+stopped);
+  $('activitySteps').replaceChildren(...items.map(message=>{
+    const item=document.createElement('li');item.textContent=message;return item;
+  }));
   $('agentActivity').hidden=!items.length;
+}
+function renderSearchFilters(filters){
+  const el=$('searchFilters');
+  el.hidden=!filters;
+  if(!filters){el.textContent='';return;}
+  const items=[];
+  const labels={countries:'country',locations:'location',roles:'role',remote_ok:'workplace',onsite_ok:'workplace',max_required_experience_years:'experience cap',min_salary_lpa:'salary',paid_only:'paid roles',avoid_terms:'exclusions'};
+  for(const field of ['countries','locations','roles','avoid_terms']){
+    if(filters[field]?.length)items.push(labels[field]+': '+filters[field].join(', '));
+  }
+  if(filters.remote_ok&&!filters.onsite_ok)items.push('remote required');
+  if(filters.remote_ok===false)items.push('remote excluded');
+  if(filters.min_job_experience_years!=null)items.push('minimum '+filters.min_job_experience_years+' years');
+  if(filters.max_required_experience_years!=null)items.push('maximum '+filters.max_required_experience_years+' years');
+  if(filters.min_salary_lpa!=null)items.push('minimum '+filters.min_salary_lpa+' LPA');
+  if(filters.paid_only)items.push('paid only');
+  const changes=[...new Set((filters.temporary_overrides||[]).map(field=>labels[field]).filter(Boolean))];
+  const suspended=changes.includes('experience cap')&&filters.max_required_experience_years==null;
+  const notice=changes.length?' · For this search only: '+changes.join(', ')+' changed.'
+    +(suspended?' The saved experience cap is suspended.':'')+' Saved preferences are unchanged.':'';
+  el.textContent='Effective filters: '+(items.join(' · ')||'none')+notice;
 }
 const matchBand=score=>score>=.65?'Strong match':score>=.35?'Good match':'Explore';
 const seenLabel=value=>value?'indexed '+new Date(value).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'';
@@ -571,6 +606,7 @@ async function refreshSearchAfterDiscovery(targetQuery,expectedProfile,expectedV
     if(expectedVersion!==workspaceVersion||expectedProfile!==profileId)return false;
     const nextMatches=Array.isArray(refreshed.matches)?refreshed.matches:[];
     render(nextMatches);
+    renderSearchFilters(refreshed.search_filters);
     $('searchStatus').textContent='Updated after source discovery · '+nextMatches.length+' result(s) for "'+targetQuery+'".';
     return true;
   }catch(_){
@@ -732,6 +768,7 @@ async function search(forcePersonalized=false){
     /* Search preferences are per-turn, not durable. Keep saved onboarding limits unchanged. */
     const matches=Array.isArray(d.matches)?d.matches:[];
     render(matches);
+    renderSearchFilters(d.search_filters);
     renderActivity(d);
     $('searchStatus').textContent=personalized
       ?'Personalized matches · '+matches.length+' result(s) · '+(hasProfile?'resume skills and saved preferences':'saved preferences')+'. Type a specific search above to refine or discover more roles.'
@@ -811,6 +848,7 @@ $('resetPrefs').onclick=async()=>{
       $('searchStatus').textContent='Preferences reset. Choose new job limits or enter a specific search.';
       resetDiscoveryBar();
       render([]);
+      renderSearchFilters(null);
     }
   }catch(e){if(version===workspaceVersion)$('prefStatus').textContent=e.message}finally{b.disabled=false}
 };

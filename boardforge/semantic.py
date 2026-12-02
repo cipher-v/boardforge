@@ -18,7 +18,7 @@ from boardforge.confidence import GENERIC_QUERY_TERMS, assess_query_relevance, o
 from boardforge.matching import _has_query_overlap, job_text, rank_jobs, tokens
 from boardforge.models import Job, Match, Preferences
 from boardforge.observability import observe_embedding_request
-from boardforge.preferences import extract_experience_floor, is_entry_level_target
+from boardforge.preferences import is_entry_level_target
 
 
 RETRIEVAL_QUERY = "RETRIEVAL_QUERY"
@@ -588,7 +588,6 @@ async def retrieve_and_rank_jobs(
     total_started = time.perf_counter()
     retrieval_query = semantic_query_text(prefs, query)
     lexical_query = lexical_query_text(prefs, query)
-    min_floor = extract_experience_floor(query) if query.strip() else None
     query_vector: list[float] | None = None
     semantic_retrieval = False
     embedding_error: str | None = None
@@ -675,10 +674,7 @@ async def retrieve_and_rank_jobs(
         "embedding_model": client.model if client.enabled else None,
         "embedding_error": embedding_error,
         "lexical_query": lexical_query,
-        "unsupported_constraints": (
-            [f"minimum_experience_years>={min_floor:g}"]
-            if min_floor is not None else []
-        ),
+        "unsupported_constraints": [],
         "latency_ms": {
             "query_embedding": round(query_embedding_ms, 2),
             "database_retrieval": round(database_ms, 2),
@@ -689,6 +685,7 @@ async def retrieve_and_rank_jobs(
             prefs.countries
             or prefs.locations
             or prefs.max_required_experience_years is not None
+            or prefs.min_job_experience_years is not None
             or not prefs.remote_ok
             or not prefs.onsite_ok
             or prefs.paid_only

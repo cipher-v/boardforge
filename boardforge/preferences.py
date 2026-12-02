@@ -102,11 +102,16 @@ EXPERIENCE_FLOOR_RE = re.compile(
     r"\b(" + _NUMBER + r")\+\s*(?:years?|yrs?|yoe)\b(?:\s+(?:of\s+)?experience)?)",
     re.I,
 )
+REQUIRED_EXPERIENCE_RE = re.compile(
+    r"\b(?:requiring|requires?|required(?:\s+experience)?\s*:)\s*("
+    + _NUMBER + r")\s*\+?\s*(?:years?|yrs?|yoe)\b(?:\s+(?:of\s+)?experience)?",
+    re.I,
+)
 # Combined pattern for stripping experience framing from occupational text.
 EXPERIENCE_CAP_RE = re.compile(
     r"(?:" + DIRECT_EXPERIENCE_CAP_RE.pattern + r"|"
     + EXCEEDING_EXPERIENCE_RE.pattern + r"|"
-    + EXPERIENCE_FLOOR_RE.pattern + r")",
+    + EXPERIENCE_FLOOR_RE.pattern + r"|" + REQUIRED_EXPERIENCE_RE.pattern + r")",
     re.I,
 )
 _ORCHESTRATION_CLAUSE_RE = re.compile(
@@ -150,7 +155,7 @@ NO_EXPERIENCE_RE = re.compile(
     re.I,
 )
 ENTRY_LEVEL_CUE_RE = re.compile(
-    r"\b(?:entry[- ]level|early[- ]career|freshers?|new grads?|recent graduates?)\b",
+    r"\b(?:entry[- ]level|early[- ]career|freshers?|(?:fresh|new|recent)\s+grad(?:uate)?s?)\b",
     re.I,
 )
 EXPLICIT_SENIOR_QUERY_RE = re.compile(
@@ -186,6 +191,9 @@ def extract_experience_floor(text: str) -> float | None:
     """Detect unnegated minimum-experience phrases (e.g. 'more than 5 years', '5+ years')."""
     low = text.lower()
     floors: list[float] = []
+    for match in REQUIRED_EXPERIENCE_RE.finditer(low):
+        if not _is_negated(low, match.start()):
+            floors.append(_parse_number(match.group(1)))
     for match in EXCEEDING_EXPERIENCE_RE.finditer(low):
         if not _is_negated(low, match.start()):
             floors.append(_parse_number(match.group(1)))
@@ -252,18 +260,39 @@ def _extract_explicit_in_countries(low: str) -> list[str]:
     return found
 
 
-def preserve_search_constraints(saved: Preferences, original: str, refined: Preferences) -> Preferences:
-    """Do not let agent rewrites relax the original turn's country or experience limits."""
+def preserve_search_constraints(
+    saved: Preferences, original: str, refined: Preferences, *, refined_query: str = "",
+) -> Preferences:
+    """Carry the original turn's eligibility constraints through agent rewrites."""
     base = effective_search_preferences(saved, original)
     result = refined.model_copy(deep=True)
     if base.countries:
         result.countries = list(base.countries)
+    if base.locations:
+        result.locations = list(base.locations)
     if base.max_required_experience_years is not None:
         cap = result.max_required_experience_years
         result.max_required_experience_years = (
             base.max_required_experience_years if cap is None else
             min(base.max_required_experience_years, cap)
         )
+    elif (
+        saved.max_required_experience_years is not None
+        and result.max_required_experience_years == saved.max_required_experience_years
+        and extract_experience_cap(refined_query) is None
+        and not is_entry_level_query(refined_query)
+    ):
+        result.max_required_experience_years = None
+    if base.min_job_experience_years is not None:
+        floor = result.min_job_experience_years
+        result.min_job_experience_years = (
+            base.min_job_experience_years if floor is None
+            else max(base.min_job_experience_years, floor)
+        )
+    result.query_remote_required |= base.query_remote_required
+    if not base.onsite_ok or not base.remote_ok:
+        result.onsite_ok = base.onsite_ok
+        result.remote_ok = base.remote_ok
     return result
 
 
@@ -368,6 +397,22 @@ def deterministic_extract(text: str, current: Preferences | None = None) -> Pref
     return _reconcile(p)
 
 
+def requires_remote_work(text: str) -> bool:
+    low = text.casefold()
+    if re.search(r"\b(?:remote\s+(?:or|and)\s+(?:hybrid|on[- ]?site)|"
+                 r"(?:hybrid|on[- ]?site)\s+(?:or|and)\s+remote)\b", low):
+        return False
+    if re.search(r"\b(?:remote[- ]only|only\s+(?:show\s+)?remote|must be remote)\b", low):
+        return True
+    if re.search(r"\b(?:prefer|preferably|preferred|ideally|not|avoid|no)\s+(?:fully\s+)?remote\b", low):
+        return False
+    return bool(re.search(
+        r"(?:^\s*(?:(?:find|show(?: me)?|search(?: for)?|list)\s+)?remote\s+|"
+        r"\b(?:fully remote|100% remote|that (?:are|is) remote)\b|"
+        r"[,;]\s*remote(?:\s+in\b|[.!?]?\s*$))", low,
+    ))
+
+
 def effective_search_preferences(current: Preferences, text: str) -> Preferences:
     """Overlay explicit one-off query constraints without persisting them."""
     primary_text = strip_orchestration_instructions(text) or text
@@ -383,23 +428,41 @@ def effective_search_preferences(current: Preferences, text: str) -> Preferences
         effective.countries = transient.countries
     if transient.min_salary_lpa is not None:
         effective.min_salary_lpa = transient.min_salary_lpa
-    if transient.max_required_experience_years is not None:
-        effective.max_required_experience_years = transient.max_required_experience_years
+    explicit_cap = extract_experience_cap(primary_text)
+    if explicit_cap is not None:
+        effective.max_required_experience_years = explicit_cap
+    elif NO_EXPERIENCE_RE.search(primary_text):
+        effective.max_required_experience_years = 0.0
+    elif transient.max_required_experience_years is not None:
+        saved_cap = current.max_required_experience_years
+        inferred_cap = transient.max_required_experience_years
+        effective.max_required_experience_years = (
+            inferred_cap if saved_cap is None else min(saved_cap, inferred_cap)
+        )
     elif (
         effective.max_required_experience_years is not None
         and effective.max_required_experience_years <= 1.0
         and not is_entry_level_query(text)
     ):
-        floor = extract_experience_floor(text)
+        floor = extract_experience_floor(primary_text)
         if is_explicit_senior_query(text) or (
             floor is not None and floor > effective.max_required_experience_years
         ):
             effective.max_required_experience_years = None
+    effective.min_job_experience_years = extract_experience_floor(primary_text)
     if transient.paid_only:
         effective.paid_only = True
     if any(term in low for term in ["remote", "onsite", "on-site"]):
-        effective.remote_ok = transient.remote_ok
-        effective.onsite_ok = transient.onsite_ok
+        if requires_remote_work(primary_text):
+            effective.remote_ok = True
+            effective.onsite_ok = False
+            effective.query_remote_required = True
+        elif not transient.remote_ok or not transient.onsite_ok or re.search(
+            r"\b(?:remote\s+(?:or|and)\s+(?:hybrid|on[- ]?site)|"
+            r"(?:hybrid|on[- ]?site)\s+(?:or|and)\s+remote)\b", low
+        ):
+            effective.remote_ok = transient.remote_ok
+            effective.onsite_ok = transient.onsite_ok
     for term in transient.avoid_terms:
         _append_unique(effective.avoid_terms, term)
     return _reconcile(effective)

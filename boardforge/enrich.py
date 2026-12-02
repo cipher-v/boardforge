@@ -536,7 +536,7 @@ def extract_job_experience(
 
 
 _EXPLICIT_FRESHER_TITLE_RE = re.compile(
-    r"\b(?:new\s+grad(?:uate)?s?|recent\s+graduates?|graduate\s+engineer(?:\s+trainee)?|"
+    r"\b(?:(?:new|fresh|recent)\s+grad(?:uate)?s?|graduate\s+engineer(?:\s+trainee)?|"
     r"campus\s+hire|fresher|entry[- ]level)\b",
     re.I,
 )
@@ -562,6 +562,39 @@ _FRESHER_NEGATION_PREFIX_RE = re.compile(
     re.I,
 )
 
+_FRESHER_EXCLUSION_RE = re.compile(
+    r"\b(?:no\s+(?:freshers|(?:fresh|new|recent)\s+graduates)|"
+    r"(?:freshers?|(?:fresh|new|recent)\s+grad(?:uate)?s?)\s+"
+    r"(?:are\s+)?(?:not\s+(?:eligible|accepted|considered)|cannot\s+apply)|"
+    r"(?:not\s+(?:open|available)\s+to|(?:do not|don't)\s+consider)\s+"
+    r"(?:freshers?|(?:fresh|new|recent)\s+grad(?:uate)?s?))\b",
+    re.I,
+)
+_CANDIDATE_STAGE_REQUIREMENT_RE = re.compile(
+    r"(?:^\s*|\b(?:must|should|need to|applicants? (?:are|who)|candidates? (?:are|who)|"
+    r"requires?|required to|only applicants?|only candidates?)\s+(?:be\s+)?"
+    r"|[.;]\s*)currently\s+(?:enrolled|pursuing|studying)\b|"
+    r"\b(?:"
+    r"(?:must be|only|open to)\s+(?:current|enrolled|final[- ]year)\s+students?|"
+    r"(?:expected\s+)?graduation\s+(?:date|year|window|between|in|by|after|before|within)|"
+    r"graduat(?:e|es|ed|ing)\s+(?:between|in|by|after|before|within)\s+"
+    r"(?:(?:the\s+)?(?:next|last|past)\b|(?:[a-z]{3,9}\s+)?20\d{2}\b)|"
+    r"class\s+of\s+20\d{2}|20\d{2}\s+(?:graduation\s+)?batch)\b",
+    re.I,
+)
+
+
+def fresher_excluded(description: str) -> bool:
+    return bool(_FRESHER_EXCLUSION_RE.search(" ".join(description.split())))
+
+
+def candidate_stage_unverified(description: str) -> bool:
+    text = " ".join(description.split())
+    return any(
+        not _OPTIONAL_PREFIX_RE.search(text[max(0, match.start() - 35):match.start()])
+        for match in _CANDIDATE_STAGE_REQUIREMENT_RE.finditer(text)
+    )
+
 
 def extract_fresher_eligibility_evidence(
     title: str, description: str
@@ -573,8 +606,10 @@ def extract_fresher_eligibility_evidence(
     contextual early-career cues (e.g. 'Freshers who joined...', 'early-career profiles').
     Returns None when experience is unstated or contradicts entry-level eligibility.
     """
+    if fresher_excluded(description) or candidate_stage_unverified(description):
+        return None
     min_exp, _ = extract_job_experience(title, description)
-    if min_exp is not None and min_exp > 1.0:
+    if min_exp is not None and min_exp > 0:
         return None
 
     t_norm = " ".join((title or "").split())

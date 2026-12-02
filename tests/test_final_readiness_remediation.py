@@ -33,6 +33,7 @@ from boardforge.preferences import (
     strip_orchestration_instructions,
 )
 from boardforge.relevance import (
+    ProviderJudgment,
     RelevanceVerifier,
     evidence_segments,
     normalize_intent,
@@ -387,6 +388,30 @@ def test_aiprise_software_engineer_i_verifier_accepts_substantive_bullet_segment
         ))
         assert verified[0].status == "recommended"
         assert meta["candidate_validation_failures"] == {}
+
+
+@pytest.mark.parametrize(("extra", "expected"), [
+    ("", "uncertain"),
+    ("Preferred: experience with Python.", "uncertain"),
+    ("Required: experience building services in Python.", "direct"),
+])
+def test_aiprise_backend_duties_and_python_are_independently_grounded(tmp_path, extra, expected):
+    job = Job(source_kind="ashby", source_key="aiprise", external_id="fixture",
+              title="Software Engineer I (Bangalore, India)", company="AiPrise",
+              description=AIPRISE_SWE1_DESCRIPTION + "\n\n" + extra)
+    verifier = RelevanceVerifier(Store(str(tmp_path / "aiprise-skills.db")),
+                                 provider=_MockRelevanceProvider([]), enabled=True)
+    segments = evidence_segments(job.description, max_chars=6000)
+    api = next(s["evidence_id"] for s in segments if "Build scalable REST APIs" in s["text"])
+    ids = [api] + ([segments[-1]["evidence_id"]] if extra else [])
+    judgment = ProviderJudgment(candidate_ref="C001", relevance="direct",
+                                evidence_ids=ids, reasoning="Build backend services.")
+    assert verifier._validate_judgment(
+        judgment, job, "Backend developer jobs in India", expected_ref="C001",
+    ).relevance == "direct"
+    assert verifier._validate_judgment(
+        judgment, job, "Python backend developer jobs in India for freshers", expected_ref="C001",
+    ).relevance == expected
 
 
 def test_discovery_rejects_neuraflash_crm_boilerplate_and_handles_failed_boards(

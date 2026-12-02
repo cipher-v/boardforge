@@ -330,6 +330,7 @@ class AgentToolExecutor:
             )
             result = {
                 "matches": bounded,
+                "search_filters": searched.data.get("search_filters"),
                 "match_count": len(bounded),
                 "recommended_count": state.recommended_count,
                 "sufficient_results": state.sufficient_results,
@@ -380,6 +381,7 @@ class AgentToolExecutor:
                 saved_preferences,
                 state.user_text,
                 effective_search_preferences(saved_preferences, arguments.query),
+                refined_query=arguments.query,
             )
             queued = await queue_and_dispatch_discovery(
                 self.store, state.profile_id, profile, effective_preferences,
@@ -433,8 +435,12 @@ class AgentToolExecutor:
                     "alternatives", "downgraded", "uncertain", "cache_hits",
                     "provider_calls", "estimated_cost_usd",
                     "latency_ms", "token_usage", "provider_failures",
-                    "deadline_skipped_candidates",
+                    "deadline_skipped_candidates", "budget_skipped_candidates",
                 )
                 if key in verification
-            },
+            } | ({
+                "candidate_validation_failure_count": len(verification.get("candidate_validation_failures") or {}),
+                "quota_denial_count": len(verification.get("quota_denials") or []),
+                "provider_failure_count": len(verification.get("provider_failures") or []),
+            } if verification else {}),
         }

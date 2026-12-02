@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from boardforge.matching import job_text
+from boardforge.matching import hard_violations, job_text
 from boardforge.models import CandidateProfile, FeedbackRequest, Job, Preferences, SyncSummary
 from boardforge.quarantine import is_quarantined_source
 
@@ -437,8 +437,11 @@ class Store:
 
         PostgreSQL overrides this with indexed full-text/vector retrieval.
         """
-        del query, query_vector, embedding_model, preferences
-        return self.active_jobs()[:max(1, limit)]
+        del query, query_vector, embedding_model
+        jobs = self.active_jobs()
+        if preferences is not None:
+            jobs = [job for job in jobs if not hard_violations(job, preferences)]
+        return jobs[:max(1, limit)]
 
     def embedding_candidates(
         self,

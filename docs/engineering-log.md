@@ -9,6 +9,34 @@ explanation of why each change was made. It is not a changelog: routine file
 lists belong in Git history; this document records engineering evidence and
 trade-offs.
 
+## 2026-12-03 - Production acceptance search corrections
+
+- Inferred entry-level defaults keep a stricter saved cap. Explicit numeric caps
+  and the existing one-turn senior override remain available. Plain experience
+  requirements now become floors. Search rewrites carry the original floors,
+  ceilings, geography and strict workplace restrictions. Known failures are
+  filtered and unknown eligibility remains protected during verification.
+- Typed remote requirements exclude onsite and hybrid work. An unknown policy
+  can be shown as unresolved on typed searches. Saved remote-only filters still
+  select confirmed remote postings. Country and location restrictions still
+  apply independently of workplace.
+- AiPrise's REST API and microservice evidence can establish backend duties.
+  Requested technologies require separate grounded support. Candidate
+  enrollment, graduation-window restrictions and explicit fresher exclusions
+  are checked before a positive title can establish eligibility.
+- The UI shows effective filters and temporary overrides. Activity skips
+  blank and dash-only entries and labels failed tools with their status.
+- The relevance judgment cache format is now version 5. Prior entries remain
+  stored and are bypassed. Existing job payloads and embedding caches remain
+  compatible. No scheduled or manual re-enrichment is required.
+
+The final suite passed **369 tests**, including PostgreSQL/pgvector and Chrome.
+The 120-case synthetic rankings and the frozen 29-job/24-query lexical replay
+had identical outputs versus HEAD. Mocked verifier fixtures confirmed the
+intended changes in eligibility and skill-specific grounding. No live provider
+evaluation ran. The read-only inventory and failure-count procedure is in
+`docs/production-search-diagnostics.md`.
+
 ## 2026-12-03 - Beta quota and regression suite
 
 The isolated baseline reproduced four failures. Two quota tests asserted the

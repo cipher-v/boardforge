@@ -377,6 +377,28 @@ def test_international_remote_jobs_blocked_by_city_and_country_constraints(tmp_p
             assert "us-remote" not in pg_ids
             assert "ie-remote" not in pg_ids
             assert "blr-onsite" in pg_ids
+            additional = [
+                jobs[3].model_copy(update={
+                    "external_id": mode, "remote_policy": mode, "min_experience_years": years,
+                })
+                for mode, years in (("hybrid", 8), ("unknown", None))
+            ]
+            additional.append(jobs[3].model_copy(update={
+                "external_id": "one-year", "min_experience_years": 1,
+            }))
+            pg.upsert_source_jobs("test", "geo", [*jobs, *additional])
+            remote = effective_search_preferences(Preferences(), "Remote-only backend jobs in India")
+            assert {
+                job.external_id for job in pg.candidate_jobs("backend", preferences=remote)
+                if job.source_key == "geo"
+            } == {"in-remote", "unknown"}
+            floor = effective_search_preferences(Preferences(), "Backend jobs in India requiring 8 years of experience")
+            floor_ids = {
+                job.external_id for job in pg.candidate_jobs("backend", preferences=floor)
+                if job.source_key == "geo"
+            }
+            assert floor_ids >= {"hybrid", "unknown"}
+            assert "one-year" not in floor_ids
         finally:
             try:
                 with pg.connect() as conn:
@@ -435,12 +457,11 @@ def test_unnegated_minimum_experience_not_inverted_and_reported_transparently(tm
         ),
     ])
     result = asyncio.run(agent.search_jobs("u", q, 10)).data
-    assert result["retrieval"]["unsupported_constraints"]
+    assert result["search_filters"]["min_job_experience_years"] == 5
     by_id = {m["job"]["external_id"]: m for m in result["matches"]}
     assert "sr-6" in by_id
     assert by_id["sr-6"]["status"] == "recommended"
-    assert by_id["jr-1"]["status"] == "needs_verification"
-    assert any("below requested 5+ years" in r for r in by_id["jr-1"]["risks"])
+    assert "jr-1" not in by_id
 
 
 def test_negated_clauses_stripped_from_positive_query_intent():

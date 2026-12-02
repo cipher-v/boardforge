@@ -651,6 +651,7 @@ class ToolCallingAgent:
                 "trace": state.trace, "tool_results": tool_results, "events": events,
                 "discovery": state.discovery,
                 "matches": fast_matches,
+                "search_filters": (state.best_search or state.last_search or {}).get("search_filters"),
                 "agent": {
                     "prompt_version": AGENT_PROMPT_VERSION,
                     "orchestration_mode": fast_mode,
@@ -938,6 +939,7 @@ class ToolCallingAgent:
             "events": events,
             "discovery": state.discovery,
             "matches": final_matches,
+            "search_filters": (state.best_search or state.last_search or {}).get("search_filters"),
             "agent": {
                 "prompt_version": AGENT_PROMPT_VERSION,
                 "orchestration_mode": "llm_conditional",
