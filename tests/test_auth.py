@@ -36,9 +36,13 @@ def test_admin_token_protects_source_mutation(monkeypatch):
 def test_readiness_and_prometheus_metrics_are_exposed():
     client = TestClient(app)
     assert client.get("/ready").status_code == 200
+    assert client.get("/unmatched-review-test").status_code == 404
     metrics = client.get("/metrics")
     assert metrics.status_code == 200
     assert "boardforge_http_requests_total" in metrics.text
+    assert 'route="/ready"' in metrics.text
+    assert 'route="__unmatched__"' in metrics.text
+    assert "/unmatched-review-test" not in metrics.text
 
 
 def test_invite_session_resolves_identity(monkeypatch):

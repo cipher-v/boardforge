@@ -17,6 +17,14 @@ from boardforge.quarantine import is_quarantined_source
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 
+CREATE TABLE IF NOT EXISTS beta_daily_usage (
+  day TEXT NOT NULL,
+  profile_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (day, profile_id, operation)
+);
+
 CREATE TABLE IF NOT EXISTS jobs (
   stable_id TEXT PRIMARY KEY,
   source_kind TEXT NOT NULL,
@@ -558,6 +566,29 @@ class Store:
                    judgment=excluded.judgment,created_at=excluded.created_at""",
                 (cache_key, json.dumps(judgment), _utcnow()),
             )
+
+    def consume_beta_usage(self, profile_id: str, operation: str, limit: int,
+                           global_limit: int | None = None) -> bool:
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            day = _utcnow()[:10]
+            if global_limit is not None:
+                total = connection.execute(
+                    """SELECT COALESCE(SUM(count), 0) FROM beta_daily_usage
+                       WHERE day=? AND operation=?""",
+                    (day, operation),
+                ).fetchone()[0]
+                if total >= global_limit:
+                    return False
+            row = connection.execute(
+                """INSERT INTO beta_daily_usage(day,profile_id,operation,count)
+                   VALUES(?,?,?,1)
+                   ON CONFLICT(day,profile_id,operation) DO UPDATE
+                   SET count=beta_daily_usage.count+1
+                   WHERE beta_daily_usage.count < ? RETURNING count""",
+                (day, profile_id, operation, limit),
+            ).fetchone()
+            return row is not None
 
     def reserve_llm_usage(
         self, provider: str, model: str, reservation_id: str,

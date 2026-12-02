@@ -287,6 +287,7 @@ def get_preferences(profile_id: str, request: Request):
 def reset_preferences(profile_id: str, request: Request):
     _reject_nul_param(profile_id)
     authorize_profile(request, profile_id)
+    beta.require(store, "preferences", profile_id)
     store.reset_preferences(profile_id)
     return {
         "reset": True,

@@ -154,7 +154,7 @@ async def _drain_local_store(
         while True:
             _LOCAL_DRAIN_PENDING.discard(key)
             cycle_limit = max(
-                1, min(10, int(os.getenv("BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE", "5")))
+                1, min(10, int(os.getenv("BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE", "3")))
             )
             outcome = await run_pending_discoveries(
                 store, limit=cycle_limit, client=client

@@ -10,6 +10,9 @@ from boardforge.store import Store
 
 @runtime_checkable
 class StoreProtocol(Protocol):
+    def consume_beta_usage(self, profile_id: str, operation: str, limit: int,
+                           global_limit: int | None = None) -> bool: ...
+
     def upsert_source_jobs(
         self,
         source_kind: str,

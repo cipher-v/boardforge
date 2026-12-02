@@ -368,18 +368,21 @@ def test_international_remote_jobs_blocked_by_city_and_country_constraints(tmp_p
     if pg_url:
         from boardforge.postgres_store import PostgresStore
         pg = PostgresStore(pg_url)
-        with pg.connect() as conn:
-            conn.execute("DELETE FROM jobs WHERE source_kind='test' AND source_key='geo'")
-        pg.upsert_source_jobs("test", "geo", jobs)
         try:
+            with pg.connect() as conn:
+                conn.execute("DELETE FROM jobs WHERE source_kind='test' AND source_key='geo'")
+            pg.upsert_source_jobs("test", "geo", jobs)
             pg_candidates = pg.candidate_jobs("backend", preferences=city_prefs)
             pg_ids = {j.external_id for j in pg_candidates if j.source_key == "geo"}
             assert "us-remote" not in pg_ids
             assert "ie-remote" not in pg_ids
             assert "blr-onsite" in pg_ids
         finally:
-            with pg.connect() as conn:
-                conn.execute("DELETE FROM jobs WHERE source_kind='test' AND source_key='geo'")
+            try:
+                with pg.connect() as conn:
+                    conn.execute("DELETE FROM jobs WHERE source_kind='test' AND source_key='geo'")
+            finally:
+                pg.close()
 
 
 def test_entry_level_fresher_and_no_experience_caps_with_numeric_precedence():

@@ -51,7 +51,7 @@ $workerRuntimeEnv = @(
     "BOARDFORGE_DISCOVERY_MAX_BOARDS=6",
     "BOARDFORGE_DISCOVERY_MAX_RESULTS=15",
     "BOARDFORGE_DISCOVERY_SYNC_CONCURRENCY=3",
-    "BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE=5",
+    "BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE=3",
     "BOARDFORGE_SOURCE_SYNC_LIMIT=10",
     "BOARDFORGE_SOURCE_SYNC_CONCURRENCY=4",
     "BOARDFORGE_STALE_JOB_MAX_AGE_DAYS=$StaleJobMaxAgeDays",
@@ -65,11 +65,12 @@ $workerRuntimeEnv = @(
     "GOOGLE_CLOUD_PROJECT=$ProjectId",
     "GOOGLE_CLOUD_LOCATION=$Region",
     "BOARDFORGE_CUMULATIVE_SPEND_LIMIT_USD=2.0",
-    "BOARDFORGE_TAVILY_DAILY_LIMIT=900"
+    "BOARDFORGE_TAVILY_DAILY_LIMIT=20"
 ) -join ","
 
 $apiRuntimeEnv = @(
     $workerRuntimeEnv,
+    "BOARDFORGE_BETA_LIMITS=1",
     "BOARDFORGE_DISCOVERY_DISPATCH_MODE=cloud_run_job",
     "BOARDFORGE_MAINTENANCE_JOB=$JobName",
     "BOARDFORGE_JOB_DISPATCH_COOLDOWN_SECONDS=15",
@@ -106,7 +107,7 @@ gcloud run jobs deploy $JobName --image $image --region $Region --project $Proje
 # Grant least-privilege job execution permission on the maintenance job so the API service can dispatch it on demand.
 gcloud run jobs add-iam-policy-binding $JobName --region $Region --project $ProjectId --member "serviceAccount:$serviceAccount" --role roles/run.developer
 
-gcloud run deploy $ServiceName --image $image --region $Region --project $ProjectId --service-account $serviceAccount --port 8080 --set-env-vars $apiRuntimeEnv --set-secrets $secrets $access
+gcloud run deploy $ServiceName --image $image --region $Region --project $ProjectId --service-account $serviceAccount --port 8080 --update-env-vars $apiRuntimeEnv --update-secrets $secrets $access
 
 if ($EnableScheduledMaintenance) {
     $resolvedSchedulerJob = if ($SchedulerJobName) { $SchedulerJobName } else { "$JobName-12h" }

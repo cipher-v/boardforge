@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -51,6 +52,7 @@ window.fetch=(path,options={})=>{
   }
   if(path==='/preferences/profile-b')return response(200,{profile_id:'profile-b',preferences:{roles:[],locations:[],countries:[],remote_ok:true,onsite_ok:true,min_salary_lpa:null,max_required_experience_years:null,paid_only:false,avoid_terms:[],prefer_terms:[],notes:[]}});
   if(String(path).startsWith('/resume'))return response(200,{profile:{...profileA,resume_filename:'new.pdf'}},30);
+  if(path==='/recommendations/profile-a?top_k=10')return response(200,{matches:[]});
   if(path==='/agent'){
     window.__agentCalls++;
     if(window.__agentCalls===2)return response(500,{detail:'mock agent unavailable'},20);
@@ -75,6 +77,8 @@ HARNESS = r"""
     await waitFor(()=>!document.getElementById('accessPanel').hidden,'initial access panel');
     document.getElementById('inviteToken').value='token-a';
     document.getElementById('inviteForm').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+    await waitFor(()=>!document.getElementById('welcomePanel').hidden,'beta welcome');
+    document.getElementById('proceedWorkspace').click();
     await waitFor(()=>document.getElementById('profileCard').classList.contains('show'),'profile restoration');
     assert(document.getElementById('profileFile').textContent==='A Private.pdf','restored profile not rendered');
     assert([...document.querySelectorAll('#profileEvidence .evidence-item')].some(x=>x.textContent.includes('education')),'representative evidence missing');
@@ -82,6 +86,7 @@ HARNESS = r"""
     document.getElementById('targetRoles').value='Backend';
     document.getElementById('reviewProfile').click();
     await waitFor(()=>document.getElementById('profileStatus').textContent.includes('confirmed'),'profile confirmation');
+    await waitFor(()=>!document.getElementById('reviewProfile').disabled,'personalized search completion');
 
     const upload=uploadResume(new File(['resume'],'new.pdf',{type:'application/pdf'}));
     assert(document.getElementById('chooseResume').disabled,'upload loading state missing');
@@ -95,6 +100,7 @@ HARNESS = r"""
     await waitFor(()=>document.querySelectorAll('.job').length===2,'agent results');
     assert(window.__agentCalls===1,'concurrent duplicate search was sent');
     assert(!document.querySelector('#results script'),'job title created executable markup');
+    assert(document.querySelector('.job h3').textContent==='Backend <script> Engineer','job title was not rendered as text');
     assert(document.querySelectorAll('a[href^="https://jobs.example"]').length===1,'valid application link missing');
     assert(![...document.querySelectorAll('.job')][1].querySelector('a'),'unsafe application link rendered');
     assert(document.querySelector('.source-evidence').textContent.includes('FastAPI'),'evidence not rendered');
@@ -111,13 +117,17 @@ HARNESS = r"""
     assert(document.querySelectorAll('.job').length===2,'error erased previous results');
 
     window.__profileADelay=100;
-    const oldConnect=connect('token-a');await sleep(10);const newConnect=connect('token-b');
-    await Promise.all([oldConnect,newConnect]);await sleep(110);
+    const oldRestore=restoreProfile();await sleep(10);
+    await connect('token-b');
+    document.getElementById('proceedWorkspace').click();
+    await waitFor(()=>!document.getElementById('proceedWorkspace').disabled,'profile-b restoration');
+    await oldRestore;
     assert(profileId==='profile-b','latest authenticated user did not win');
     assert(document.getElementById('profileFile').textContent!=='A Private.pdf','stale profile leaked across users');
     assert(!document.getElementById('profileCard').classList.contains('show'),'prior user profile remained visible');
 
     await connect('token-a');
+    document.getElementById('proceedWorkspace').click();
     await waitFor(()=>document.getElementById('profileCard').classList.contains('show'),'profile before deletion');
     document.getElementById('deleteProfile').click();
     assert(document.getElementById('deleteProfile').disabled,'delete loading state missing');
@@ -151,4 +161,5 @@ def test_editorial_ui_behaviour_with_mocked_api(tmp_path):
     ]
     completed = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
     assert completed.returncode == 0, completed.stderr
-    assert 'data-audit-result="pass"' in completed.stdout, completed.stdout[-3000:]
+    marker = re.search(r'data-audit-result="([^"]*)"', completed.stdout)
+    assert marker and marker[1] == "pass", marker[1] if marker else "Browser did not finish"

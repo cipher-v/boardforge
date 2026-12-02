@@ -267,7 +267,7 @@ class TavilyDiscoveryClient:
             admission = self.budget_store.reserve_llm_usage(
                 "tavily", "basic-search", reservation_id, 1,
                 tpm_limit=int(os.getenv("BOARDFORGE_TAVILY_TPM_LIMIT", "60")),
-                tpd_limit=int(os.getenv("BOARDFORGE_TAVILY_DAILY_LIMIT", "900")),
+                tpd_limit=int(os.getenv("BOARDFORGE_TAVILY_DAILY_LIMIT", "20")),
                 reserved_cost_usd=estimated_cost,
                 cumulative_cost_limit_usd=float(os.getenv(
                     "BOARDFORGE_CUMULATIVE_SPEND_LIMIT_USD", "2.0"

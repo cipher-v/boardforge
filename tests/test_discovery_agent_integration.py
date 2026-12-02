@@ -519,6 +519,8 @@ def test_browser_discovery_submission_polling_refresh_and_signout(tmp_path: Path
       const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
       try {
         await connect('token-a');
+        assert(!document.getElementById('welcomePanel').hidden, 'beta welcome missing');
+        document.getElementById('proceedWorkspace').click();
         await waitFor(() => !document.querySelector('main').hidden, 'signed in');
 
         // 1. Search with <3 recommended matches exposes Discover button while rendering existing match
@@ -593,4 +595,6 @@ def test_browser_discovery_submission_polling_refresh_and_signout(tmp_path: Path
     dom_out = dom_path.read_text(encoding="utf-8", errors="replace")
     err_out = err_path.read_text(encoding="utf-8", errors="replace")
     assert completed.returncode == 0, err_out
-    assert 'data-discovery-audit="pass"' in dom_out, dom_out[-3000:]
+    import re
+    marker = re.search(r'data-discovery-audit="([^"]*)"', dom_out)
+    assert marker and marker[1] == "pass", marker[1] if marker else "Browser did not finish"

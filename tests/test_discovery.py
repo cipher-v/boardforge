@@ -122,6 +122,48 @@ def test_tavily_http_contract(monkeypatch):
     assert (budget.reserved, budget.finalized) == (1, 1)
 
 
+def test_tavily_callers_share_rolling_budget(tmp_path, monkeypatch):
+    from boardforge.discovery.web import SearchProviderRequestError, create_search_provider
+    from boardforge.store import Store
+
+    monkeypatch.setenv("BOARDFORGE_SEARCH_PROVIDER", "tavily")
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+    calls = []
+    capture = {}
+    response = _FakeResponse(payload={"results": []})
+
+    def mock_client(**kwargs):
+        calls.append(1)
+        return _FakeAsyncClient(capture, response, **kwargs)
+
+    monkeypatch.setattr("boardforge.discovery.web.httpx.AsyncClient", mock_client)
+    path = str(tmp_path / "shared.db")
+    api_store, worker_store = Store(path), Store(path)
+    api_client = create_search_provider(api_store)
+    worker_client = create_search_provider(worker_store)
+
+    async def exercise():
+        for _ in range(15):
+            await api_client.search_results("user discovery")
+        for _ in range(5):
+            await worker_client.search_results("maintenance discovery")
+        for client in (api_client, worker_client):
+            with pytest.raises(SearchProviderRequestError, match="daily_token_limit"):
+                await client.search_results("over budget")
+        assert len(calls) == 20
+        # Only an expired reservation restores a slot, regardless of UTC midnight.
+        with worker_store.connect() as connection:
+            connection.execute(
+                """UPDATE llm_usage_reservations SET created_at='2000-01-01T00:00:00+00:00'
+                   WHERE reservation_id=(SELECT reservation_id FROM llm_usage_reservations
+                                         ORDER BY created_at LIMIT 1)"""
+            )
+        await worker_client.search_results("available again")
+        assert len(calls) == 21
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize(
     ("status_code", "expected"),
     [

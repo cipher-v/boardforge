@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from boardforge import beta
 from boardforge.holdout import canonical_sha256
 from boardforge.llm import LLMProviderError, TokenUsage
 from boardforge.agent import JobAgent
@@ -479,6 +480,33 @@ def test_per_search_call_budget_fails_remaining_batches_closed(tmp_path: Path, m
     assert meta["budget_skipped_candidates"] == 3
     assert len(provider.calls) == 1
     assert sum(item.status == "needs_verification" for item in verified) == 3
+
+
+def test_beta_quota_denies_uncached_batch_and_preserves_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOARDFORGE_BETA_LIMITS", "1")
+    store = Store(str(tmp_path / "beta-verification.db"))
+    candidate = job("cached", "Vision Engineer", "Build computer vision perception models.")
+    provider = MockProvider([{"judgments": [{
+        "candidate_id": candidate.stable_id,
+        "relevance": "direct",
+        "evidence_ids": ["E001"],
+        "reasoning": "Build computer vision perception models.",
+    }]}])
+    verifier = RelevanceVerifier(store, provider, enabled=True)
+    token = beta.current_profile.set("tester")
+    try:
+        assert all(beta.admit(store, "verification") for _ in range(9))
+        accepted, _ = run(verifier, [match(candidate)])
+        assert accepted[0].status == "recommended"
+        uncached = job("new", "Vision Engineer", "Build computer vision perception pipelines.")
+        verified, meta = run(verifier, [match(candidate), match(uncached)])
+    finally:
+        beta.current_profile.reset(token)
+    assert meta["provider_calls"] == 0
+    assert len(provider.calls) == 1
+    assert {item.job.external_id: item.status for item in verified} == {
+        "cached": "recommended", "new": "needs_verification",
+    }
 
 
 def test_deterministic_constraints_rejections_and_unknowns_cannot_be_upgraded(tmp_path: Path):

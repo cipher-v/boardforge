@@ -16,7 +16,7 @@ from boardforge.workers import sync_due_sources
 async def run_worker_cycle(store, embeddings: EmbeddingClient) -> dict:
     cycle_started = time.perf_counter()
     discovery_limit = max(
-        1, min(10, int(os.getenv("BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE", "5")))
+        1, min(10, int(os.getenv("BOARDFORGE_DISCOVERY_REQUESTS_PER_CYCLE", "3")))
     )
     disc_started = time.perf_counter()
     discovery = await run_pending_discoveries(store, limit=discovery_limit)

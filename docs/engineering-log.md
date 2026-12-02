@@ -9,6 +9,38 @@ explanation of why each change was made. It is not a changelog: routine file
 lists belong in Git history; this document records engineering evidence and
 trade-offs.
 
+## 2026-12-03 - Beta quota and regression suite
+
+The isolated baseline reproduced four failures. Two quota tests asserted the
+previous limits, and two Chrome harnesses expected the workspace to open before
+the new beta welcome screen was acknowledged. The earlier 15-failure result
+did not reproduce in that environment. The test bootstrap now removes ambient
+application settings before import, creates a temporary SQLite API database, and
+keeps the separately configured disposable PostgreSQL integration target.
+
+SQLite now implements the same persistent UTC-day quota contract as PostgreSQL.
+An immediate transaction keeps both per-user and global admissions atomic.
+Resetting saved preferences consumes the preferences quota. Profile deletion
+remains accessible after exhausting mutation quotas.
+
+The API's discovery quota admits up to five requests per profile and 15 overall
+per UTC day. API and maintenance discovery share the Tavily ledger and its
+20-call rolling 24-hour cap when connected to the same database. Those are
+separate limits: the first counts submissions, and the second counts upstream
+attempts, including maintenance work. Maintenance defaults to three discovery
+requests and 64 embedding jobs per cycle. Verification and reasoning have
+separate 10-call buckets, as do preferences and profile updates at 40 each.
+Existing global caps for the other operations still apply.
+
+The Cloud Run configuration now enables the beta limits and applies the new
+provider and maintenance defaults. The API deploy command preserves existing
+invite and admin secret bindings. No deployment was performed.
+
+Final validation passed all 347 tests, including headless Chrome and the
+disposable PostgreSQL/pgvector tests. The geography test now explicitly closes
+its connection pool, resolving an intermittent teardown warning. The existing
+Starlette/httpx deprecation warning remains. `git diff --check` passed.
+
 ## 2026-11-25 - Frontend/backend integration and resume extraction audit
 
 ### Scope and safety
