@@ -279,8 +279,11 @@ def main() -> None:
             )
         from boardforge.holdout_eval import assert_isolated_database_url
         from boardforge.postgres_store import PostgresStore
+        from boardforge.usage_budget import MONTHLY_LIMIT_ENV
 
         assert_isolated_database_url(database_url)
+        # Use the separately authorized holdout ceiling on the isolated ledger.
+        os.environ.pop(MONTHLY_LIMIT_ENV, None)
         store = PostgresStore(database_url, min_size=1, max_size=2)
         try:
             verifier = RelevanceVerifier(

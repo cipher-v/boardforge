@@ -16,6 +16,7 @@ from boardforge.models import CandidateProfile, Preferences
 from boardforge.postgres_store import PostgresStore
 from boardforge.relevance import RelevanceVerifier, VertexGeminiRelevanceProvider
 from boardforge.semantic import EmbeddingClient
+from boardforge.usage_budget import MONTHLY_LIMIT_ENV
 
 
 SCENARIO_TEXT = (
@@ -237,6 +238,8 @@ async def run_live_agent_evaluation(
     diagnostic_usage = _usage_rows(store, started_at)
     baseline = store.usage_cost_summary()
     absolute_ceiling = baseline["estimated_cost_usd"] + max_incremental_cost_usd
+    # The controlled runner enforces its separately authorized lifetime delta.
+    os.environ.pop(MONTHLY_LIMIT_ENV, None)
     os.environ["BOARDFORGE_LLM_CUMULATIVE_COST_LIMIT_USD"] = str(absolute_ceiling)
     os.environ["BOARDFORGE_CUMULATIVE_SPEND_LIMIT_USD"] = str(absolute_ceiling)
 

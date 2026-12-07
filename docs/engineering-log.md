@@ -9,6 +9,73 @@ explanation of why each change was made. It is not a changelog: routine file
 lists belong in Git history; this document records engineering evidence and
 trade-offs.
 
+## 2026-12-07 - Provider spending windows
+
+Production maintenance hit its $0.48 lifetime ceiling with $0.48111540 in
+shared ledger spend and reservations. The maintenance job cap was raised to
+$0.55. The API remains at $0.60. The existing worker image, other environment
+variables and scheduler were verified. No job was executed manually. The
+74-job backlog was estimated at $0.01359255 using 90,617 input tokens.
+
+The local release opts into UTC calendar-month accounting when
+`BOARDFORGE_PROVIDER_MONTHLY_LIMIT_USD` is set. Set it to `0.90` on the API and
+`0.65` on the maintenance job. Both count all providers on the same ledger.
+API spend also counts toward the worker threshold.
+
+Pending reservations carry across month boundaries. Settled calls count in
+the UTC month when they finish, with creation time as a fallback for historical
+rows without a completion timestamp. Successful calls settle at recorded cost.
+Failed calls settle at the reserved amount. A lost worker's unfinalized
+reservation stays held until reconciled. PostgreSQL takes the existing global
+advisory lock for admission and settlement, then reads the database clock.
+SQLite serializes both operations in write transactions. Finalization is
+idempotent. Controlled evaluations retain their separately authorized ceilings.
+
+To roll out, record the API revision, worker image and current configuration.
+Stage the same pinned release image on both workloads with the monthly
+variable unset. After the old API instances and worker executions drain, set
+the monthly variable on each workload. Verify the shared database, the API
+readiness response, the month-to-date ledger and the next scheduled execution's
+embedding-stage outcome. No migration, vector regeneration or ledger reset is
+required. To roll back, remove the monthly variable or restore the prior
+image and settings. Verify headroom because the lifetime guard will again
+count every retained row.
+
+Use the monthly admission query below rather than the lifetime diagnostics
+subtotal when checking headroom. Preserve both workloads' monthly settings
+during future releases. The generic deployment script has other runtime
+defaults and is not the rollout plan for this production configuration.
+
+```sql
+SELECT COALESCE(SUM(CASE WHEN status = 'completed' THEN estimated_cost_usd
+                         ELSE reserved_cost_usd END), 0) AS accounted_usd
+FROM llm_usage_reservations
+WHERE status = 'reserved'
+   OR COALESCE(completed_at, created_at) >= date_trunc('month', now(), 'UTC');
+```
+
+Full regression suite: 381 passed, including disposable PostgreSQL/pgvector
+and headless Chrome. The 12 budget cases cover both stores. The sole
+warning was the existing Starlette TestClient deprecation; git diff --check
+passed.
+
+### January 1, 2027 - Gemini accounting rates
+
+Google lists global Gemini 3.8 Flash at $1.50 per million input tokens and
+$7.50 per million output tokens starting January 1, 2027. At the price
+change, update the API accounting variables to:
+
+```dotenv
+BOARDFORGE_RELEVANCE_INPUT_USD_PER_MILLION=1.50
+BOARDFORGE_RELEVANCE_OUTPUT_USD_PER_MILLION=7.50
+```
+
+The published Gemini Embedding online rate remains $0.15 per million input
+tokens. Apply the pricing update separately from the monthly guard. The
+current rollout has not applied the new rates.
+
+[Google Cloud model pricing](https://cloud.google.com/model-garden/pricing)
+
 ## 2026-12-03 - Production acceptance search corrections
 
 - Inferred entry-level defaults keep a stricter saved cap. Explicit numeric caps

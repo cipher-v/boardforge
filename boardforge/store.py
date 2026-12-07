@@ -12,6 +12,7 @@ from pathlib import Path
 from boardforge.matching import hard_violations, job_text
 from boardforge.models import CandidateProfile, FeedbackRequest, Job, Preferences, SyncSummary
 from boardforge.quarantine import is_quarantined_source
+from boardforge.usage_budget import spending_window
 
 
 SCHEMA = """
@@ -600,11 +601,15 @@ class Store:
         cumulative_cost_limit_usd: float = 1000000.0,
     ) -> dict:
         """Atomically reserve quota before a paid call across local processes."""
-        now = datetime.now(timezone.utc)
-        minute_start = (now - timedelta(seconds=60)).isoformat()
-        day_start = (now - timedelta(hours=24)).isoformat()
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            now = datetime.fromisoformat(_utcnow())
+            month_start, cost_limit, cost_reason, cost_retry = spending_window(
+                now, cumulative_cost_limit_usd
+            )
+            cutoff = month_start.isoformat() if month_start else None
+            minute_start = (now - timedelta(seconds=60)).isoformat()
+            day_start = (now - timedelta(hours=24)).isoformat()
             rows = connection.execute(
                 """SELECT reserved_tokens,total_tokens,status,created_at,
                           reserved_cost_usd,estimated_cost_usd
@@ -617,23 +622,22 @@ class Store:
                 else row["reserved_tokens"]
             )
             daily = sum(effective(row) for row in rows)
-            cost_rows = connection.execute(
-                """SELECT status,reserved_cost_usd,estimated_cost_usd
-                   FROM llm_usage_reservations"""
-            ).fetchall()
-            cumulative_cost = sum(
-                row["estimated_cost_usd"] if row["status"] == "completed"
-                else row["reserved_cost_usd"] for row in cost_rows
-            )
+            cumulative_cost = connection.execute(
+                """SELECT COALESCE(SUM(CASE WHEN status='completed' THEN estimated_cost_usd
+                                           ELSE reserved_cost_usd END), 0) AS cost
+                   FROM llm_usage_reservations
+                   WHERE ? IS NULL OR status='reserved' OR COALESCE(completed_at,created_at)>=?""",
+                (cutoff, cutoff),
+            ).fetchone()["cost"]
             minute_rows = [row for row in rows if row["created_at"] >= minute_start]
             minute = sum(effective(row) for row in minute_rows)
             if daily + reserved_tokens > tpd_limit:
                 return {"allowed": False, "reason": "daily_token_limit",
                         "used_tokens": daily, "retry_after_seconds": 86400}
-            if cumulative_cost + reserved_cost_usd > cumulative_cost_limit_usd:
-                return {"allowed": False, "reason": "cumulative_cost_limit",
+            if round(cumulative_cost + reserved_cost_usd, 12) > cost_limit:
+                return {"allowed": False, "reason": cost_reason,
                         "used_tokens": daily, "used_cost_usd": cumulative_cost,
-                        "retry_after_seconds": 86400}
+                        "retry_after_seconds": cost_retry}
             if minute + reserved_tokens > tpm_limit:
                 retry_after = 60
                 if minute_rows:
@@ -657,10 +661,12 @@ class Store:
         estimated_cost_usd: float = 0.0,
     ) -> None:
         with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """UPDATE llm_usage_reservations SET status=?,input_tokens=?,
                      output_tokens=?,thinking_tokens=?,total_tokens=?,
-                     estimated_cost_usd=?,completed_at=? WHERE reservation_id=?""",
+                     estimated_cost_usd=?,completed_at=?
+                     WHERE reservation_id=? AND status='reserved'""",
                 (status, input_tokens, output_tokens, thinking_tokens, total_tokens,
                  estimated_cost_usd, _utcnow(), reservation_id),
             )

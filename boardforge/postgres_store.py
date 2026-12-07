@@ -20,6 +20,7 @@ from boardforge.quarantine import quarantined_sources
 from boardforge.semantic import POSTGRES_EMBEDDING_DIMENSIONS
 from boardforge.models import CandidateProfile, FeedbackRequest, Job, Preferences, SyncSummary
 from boardforge.store import stale_job_cutoff
+from boardforge.usage_budget import spending_window
 
 
 def _utcnow() -> datetime:
@@ -681,17 +682,25 @@ class PostgresStore:
                 (cache_key, Jsonb(judgment), _utcnow()),
             )
 
+    @staticmethod
+    def _lock_usage_ledger(connection) -> datetime:
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(%s))", ("boardforge-provider-usage-global",)
+        )
+        return connection.execute("SELECT clock_timestamp() AS now").fetchone()["now"].astimezone(
+            timezone.utc
+        )
+
     def reserve_llm_usage(
         self, provider: str, model: str, reservation_id: str,
         reserved_tokens: int, *, tpm_limit: int, tpd_limit: int,
         reserved_cost_usd: float = 0.0,
         cumulative_cost_limit_usd: float = 1000000.0,
     ) -> dict:
-        now = _utcnow()
         with self.connect() as connection:
-            connection.execute(
-                "SELECT pg_advisory_xact_lock(hashtext(%s))",
-                ("boardforge-provider-usage-global",),
+            now = self._lock_usage_ledger(connection)
+            month_start, cost_limit, cost_reason, cost_retry = spending_window(
+                now, cumulative_cost_limit_usd
             )
             row = connection.execute(
                 """SELECT
@@ -703,11 +712,13 @@ class PostgresStore:
                      MIN(created_at) FILTER (WHERE created_at >= %s) AS minute_oldest
                      ,(SELECT COALESCE(SUM(CASE WHEN status='completed'
                          THEN estimated_cost_usd ELSE reserved_cost_usd END), 0)
-                       FROM llm_usage_reservations) AS cumulative_cost
+                       FROM llm_usage_reservations
+                       WHERE %s::timestamptz IS NULL OR status='reserved'
+                         OR COALESCE(completed_at,created_at)>=%s) AS cumulative_cost
                    FROM llm_usage_reservations
                    WHERE provider=%s AND model=%s AND created_at >= %s""",
                 (now - timedelta(seconds=60), now - timedelta(seconds=60),
-                 provider, model, now - timedelta(hours=24)),
+                 month_start, month_start, provider, model, now - timedelta(hours=24)),
             ).fetchone()
             daily = int(row["day_tokens"])
             minute = int(row["minute_tokens"])
@@ -715,10 +726,10 @@ class PostgresStore:
             if daily + reserved_tokens > tpd_limit:
                 return {"allowed": False, "reason": "daily_token_limit",
                         "used_tokens": daily, "retry_after_seconds": 86400}
-            if cumulative_cost + reserved_cost_usd > cumulative_cost_limit_usd:
-                return {"allowed": False, "reason": "cumulative_cost_limit",
+            if round(cumulative_cost + reserved_cost_usd, 12) > cost_limit:
+                return {"allowed": False, "reason": cost_reason,
                         "used_tokens": daily, "used_cost_usd": cumulative_cost,
-                        "retry_after_seconds": 86400}
+                        "retry_after_seconds": cost_retry}
             if minute + reserved_tokens > tpm_limit:
                 oldest = row["minute_oldest"]
                 retry_after = max(1, math.ceil(60 - (now - oldest).total_seconds())) if oldest else 60
@@ -739,12 +750,14 @@ class PostgresStore:
         estimated_cost_usd: float = 0.0,
     ) -> None:
         with self.connect() as connection:
+            now = self._lock_usage_ledger(connection)
             connection.execute(
                 """UPDATE llm_usage_reservations SET status=%s,input_tokens=%s,
                      output_tokens=%s,thinking_tokens=%s,total_tokens=%s,
-                     estimated_cost_usd=%s,completed_at=%s WHERE reservation_id=%s""",
+                     estimated_cost_usd=%s,completed_at=%s
+                     WHERE reservation_id=%s AND status='reserved'""",
                 (status, input_tokens, output_tokens, thinking_tokens, total_tokens,
-                 estimated_cost_usd, _utcnow(), reservation_id),
+                 estimated_cost_usd, now, reservation_id),
             )
 
     def embedding_status(self, model: str) -> dict:
